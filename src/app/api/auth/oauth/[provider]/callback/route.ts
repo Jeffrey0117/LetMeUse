@@ -9,7 +9,8 @@ import { hashPassword } from '@/lib/auth/password'
 import { exchangeCodeForTokens, fetchOAuthUserInfo, parseOAuthState } from '@/lib/auth/oauth'
 import { dispatchWebhook } from '@/lib/webhook'
 import { writeAuditLog } from '@/lib/audit'
-import { createSession } from '@/lib/session'
+import { createSession, revokeAllUserSessions, revokeAllUserRefreshTokens } from '@/lib/session'
+import { linkPatch, linkingTakesOver } from '@/lib/auth/oauth-link'
 import { isRedirectAllowed } from '@/lib/auth/redirect'
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL ?? 'http://localhost:3000'
@@ -87,15 +88,20 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       )
 
       if (existingByEmail) {
-        // Link OAuth to existing account
-        const updated = await update<AuthUser>(USERS_FILE, existingByEmail.id, {
-          oauthProvider: providerName,
+        // Link OAuth to existing account. One that never proved its email may have been opened by someone
+        // else first: its password and sessions go (oauth-link.ts).
+        const takesOver = linkingTakesOver(existingByEmail)
+        const updated = await update<AuthUser>(USERS_FILE, existingByEmail.id, linkPatch(existingByEmail, {
+          provider: providerName,
           oauthId: oauthUser.id,
-          emailVerified: true,
-          avatar: existingByEmail.avatar ?? oauthUser.avatar,
-          lastLoginAt: now,
-          updatedAt: now,
-        } as Partial<AuthUser>)
+          avatar: oauthUser.avatar,
+          now,
+          freshPasswordHash: await hashPassword(crypto.randomUUID()),
+        }))
+        if (takesOver) {
+          await revokeAllUserSessions(existingByEmail.id)
+          await revokeAllUserRefreshTokens(existingByEmail.id)
+        }
         user = updated ?? existingByEmail
       } else {
         // Create new user
