@@ -407,5 +407,11 @@
         }
       }
     }
-  ]
+  ],
+  "box": {
+    "node": "22",
+    "build": "pnpm run build",
+    "built": ".next",
+    "start": "npx next start"
+  }
 }
